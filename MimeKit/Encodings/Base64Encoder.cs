@@ -169,6 +169,8 @@ namespace MimeKit.Encodings {
 		unsafe int HwAccelEncode (byte* input, int length, byte* output)
 		{
 			byte* inend = input + length;
+			byte* bufferEnd = inend; // Keep the original buffer end so the SIMD
+			                         // loops can bound their look-ahead loads against it.
 			byte* outptr = output;
 			byte* inptr = input;
 			int c1, c2, c3;
@@ -234,41 +236,66 @@ namespace MimeKit.Encodings {
 					// Hardware accelerated Intel/AMD code-path...
 					if (Vector512.IsHardwareAccelerated && Avx512Vbmi.IsSupported && remainingLineInput >= 48 && remainingInput >= 64) {
 						// Avx512Encode processes 48 bytes at a time, but requires at least 64 bytes of input to avoid segfaulting.
-						nread = Avx512Encode (ref inptr, ref outptr, lineEnd - 48, ref quartets);
-						remainingLineInput -= nread;
-						remainingInput -= nread;
+						// Bound maxOffset by both lineEnd and the buffer end so the SIMD look-ahead load can't read past the chunk.
+						byte* maxOffset = lineEnd - 48;
+						if (maxOffset > bufferEnd - 64) maxOffset = bufferEnd - 64;
+						if (maxOffset >= inptr) {
+							nread = Avx512Encode (ref inptr, ref outptr, maxOffset, ref quartets);
+							remainingLineInput -= nread;
+							remainingInput -= nread;
+						}
 					}
 
 					if (Avx2.IsSupported && remainingLineInput >= 48 && remainingInput >= 56) {
 						// Avx2Encode processes 24 bytes at a time, but requires at least 32 bytes of input to avoid segfaulting.
 						// Note: This is not worth doing for anything less than at least 2 passes.
-						nread = Avx2Encode (ref inptr, ref outptr, lineEnd - 24, ref quartets);
-						remainingLineInput -= nread;
-						remainingInput -= nread;
+						// Bound maxOffset by both lineEnd and the buffer end so the SIMD look-ahead load can't read past the chunk.
+						byte* maxOffset = lineEnd - 24;
+						if (maxOffset > bufferEnd - 32) maxOffset = bufferEnd - 32;
+						if (maxOffset >= inptr) {
+							nread = Avx2Encode (ref inptr, ref outptr, maxOffset, ref quartets);
+							remainingLineInput -= nread;
+							remainingInput -= nread;
+						}
 					}
 
 					if (remainingLineInput >= 12 && remainingInput >= 16) {
 						// Vector128Encode (requires SSSE3) processes 12 bytes at a time, but requires at least 16 bytes of input to avoid segfaulting.
-						nread = Vector128Encode (ref inptr, ref outptr, lineEnd - 12, ref quartets);
-						remainingLineInput -= nread;
-						remainingInput -= nread;
+						// Bound maxOffset by both lineEnd and the buffer end so the SIMD look-ahead load can't read past the chunk.
+						byte* maxOffset = lineEnd - 12;
+						if (maxOffset > bufferEnd - 16) maxOffset = bufferEnd - 16;
+						if (maxOffset >= inptr) {
+							nread = Vector128Encode (ref inptr, ref outptr, maxOffset, ref quartets);
+							remainingLineInput -= nread;
+							remainingInput -= nread;
+						}
 					}
 				} else if (AdvSimd.Arm64.IsSupported) {
 					// Hardware accelerated ARM64 code-path...
 #if NET9_0_OR_GREATER
 					if (remainingLineInput >= 48) {
 						// AdvSimdEncode processes exactly 48 bytes at a time (3x 16-byte chunks).
-						nread = AdvSimdEncode (ref inptr, ref outptr, lineEnd - 48, ref quartets);
-						remainingLineInput -= nread;
-						remainingInput -= nread;
+						// Bound maxOffset by both lineEnd and the buffer end so the SIMD look-ahead load can't read past the chunk.
+						byte* maxOffset = lineEnd - 48;
+						if (maxOffset > bufferEnd - 48) maxOffset = bufferEnd - 48;
+						if (maxOffset >= inptr) {
+							nread = AdvSimdEncode (ref inptr, ref outptr, maxOffset, ref quartets);
+							remainingLineInput -= nread;
+							remainingInput -= nread;
+						}
 					}
 #endif
 
 					if (BitConverter.IsLittleEndian && remainingLineInput >= 12 && remainingInput >= 16) {
 						// Vector128Encode (requires AdvSIMD) processes 12 bytes at a time, but requires at least 16 bytes of input to avoid segfaulting.
-						nread = Vector128Encode (ref inptr, ref outptr, lineEnd - 12, ref quartets);
-						remainingLineInput -= nread;
-						remainingInput -= nread;
+						// Bound maxOffset by both lineEnd and the buffer end so the SIMD look-ahead load can't read past the chunk.
+						byte* maxOffset = lineEnd - 12;
+						if (maxOffset > bufferEnd - 16) maxOffset = bufferEnd - 16;
+						if (maxOffset >= inptr) {
+							nread = Vector128Encode (ref inptr, ref outptr, maxOffset, ref quartets);
+							remainingLineInput -= nread;
+							remainingInput -= nread;
+						}
 					}
 				}
 
